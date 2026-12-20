@@ -211,6 +211,36 @@ class TestSyncEngine(unittest.TestCase):
                 self.assertFalse(result.success)
                 self.assertNotIn("PRIVATE", str(result.errors))
 
+    def test_ineligible_refs_do_not_cause_a_push(self):
+        self.config.sync_tags = False
+        advertised = "a\tHEAD\na\trefs/pull/1/head\na\trefs/tags/v1"
+        ok = (0, "", "")
+        with patch.object(self.engine, "_run_git", side_effect=[ok, (0, advertised, ""), ok]) as git:
+            result = self.engine.sync()
+        self.assertTrue(result.success)
+        self.assertEqual((result.refs_checked, result.refs_synced), (0, 0))
+        self.assertIn("--no-tags", git.call_args_list[0].args[0])
+        self.assertEqual([c.args[0][0] for c in git.call_args_list], ["fetch", "ls-remote", "ls-remote"])
+
+    def test_plan_counts_only_updates_needed_per_mirror(self):
+        self.config.mirrors.append(RemoteEndpoint(name="backup", url="PRIVATE", role="mirror"))
+        ok = (0, "", "")
+        current = (0, "a\trefs/heads/main", "")
+        listings = [current, current, ok]
+        with patch.object(self.engine, "_run_git", side_effect=listings):
+            preview = self.engine.sync(dry_run=True)
+        self.assertTrue(preview.success)
+        self.assertEqual(preview.refs_synced, 1)
+        for push in (ok, (1, "", "PRIVATE diagnostic")):
+            with patch.object(self.engine, "_run_git", side_effect=[ok, *listings, push]) as git:
+                result = self.engine.sync()
+            self.assertEqual(git.call_args.args[0][0:2], ["push", "PRIVATE"])
+            self.assertEqual(git.call_args.args[0][-1], "refs/remotes/primary/main:refs/heads/main")
+            self.assertEqual(result.success, push == ok)
+            self.assertEqual(result.refs_synced, 1 if result.success else 0)
+            if not result.success:
+                self.assertEqual(result.errors, ["Push to mirror 'backup' failed."])
+
     def test_dry_run_preserves_drift(self):
         result = self.engine.sync(dry_run=True)
         self.assertTrue(result.success)

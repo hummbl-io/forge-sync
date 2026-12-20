@@ -90,6 +90,8 @@ describes proposed work.
 forge-sync sync --config forge-sync.yaml --dry-run --json
 ```
 
+`refs_synced` counts planned updates per mirror in a preview and updates in successful pushes during a sync. Only eligible branches and enabled tags count. A branch missing on two mirrors counts twice.
+
 ### 3. Continuous Daemon Mode
 ```bash
 forge-sync daemon --config forge-sync.yaml --interval 120
