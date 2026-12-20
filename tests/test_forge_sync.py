@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from forge_sync.config import RemoteEndpoint, SyncConfig, _parse_simple_yaml_or_json
 from forge_sync.engine import SyncEngine
@@ -191,6 +192,24 @@ class TestSyncEngine(unittest.TestCase):
         self.assertEqual(len(parity_after), 1)
         self.assertTrue(parity_after[0].in_sync)
         self.assertEqual(parity_after[0].primary_sha, parity_after[0].mirror_shas["mirror"])
+
+    def test_dry_run_uses_only_remote_listings(self):
+        with patch.object(self.engine, "_run_git", wraps=self.engine._run_git) as calls:
+            result = self.engine.sync(dry_run=True)
+        self.assertTrue(result.success)
+        self.assertEqual([c.args[0][0] for c in calls.call_args_list], ["ls-remote", "ls-remote"])
+        self.assertFalse((self.local_workdir / ".git" / "FETCH_HEAD").exists())
+
+    def test_remote_errors_omit_private_diagnostics(self):
+        with patch.object(self.engine, "_run_git", return_value=(1, "", "PRIVATE")):
+            with self.assertRaises(RuntimeError) as raised:
+                self.engine.check_parity()
+            self.assertNotIn(str(self.primary_dir), str(raised.exception))
+            self.assertNotIn("PRIVATE", str(raised.exception))
+            for preview in (False, True):
+                result = self.engine.sync(dry_run=preview)
+                self.assertFalse(result.success)
+                self.assertNotIn("PRIVATE", str(result.errors))
 
     def test_dry_run_preserves_drift(self):
         result = self.engine.sync(dry_run=True)

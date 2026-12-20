@@ -2,7 +2,7 @@
 
 > Zero-dependency bidirectional git mirror and failover orchestrator across GitHub, Forgejo, GitLab, and Gitea.
 
-[![CI](https://github.com/hummbl-dev/forge-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/hummbl-dev/forge-sync/actions/workflows/ci.yml)
+[![CI](https://github.com/hummbl-io/forge-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/hummbl-io/forge-sync/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
@@ -23,7 +23,7 @@
 ## Installation
 
 ```bash
-pip install git+https://github.com/hummbl-dev/forge-sync.git
+pip install git+https://github.com/hummbl-io/forge-sync.git
 ```
 
 Or run directly without installation:
@@ -46,18 +46,16 @@ prune: true
 
 primary:
   name: github
-  url: https://github.com/hummbl-dev/my-project.git
+  url: https://primary.example.invalid/team/my-project.git
   branch_filter:
     - main
     - v*
 
 mirrors:
   - name: forgejo
-    url: https://git.hummbl.io/hummbl/my-project.git
-    auth_env: FORGEJO_TOKEN
+    url: https://mirror.example.invalid/team/my-project.git
   - name: gitlab
-    url: https://gitlab.com/hummbl/my-project.git
-    auth_env: GITLAB_TOKEN
+    url: https://second.example.invalid/team/my-project.git
 ```
 
 ---
@@ -85,7 +83,9 @@ Status for 'my-project': 3 refs checked
 forge-sync sync --config forge-sync.yaml
 ```
 
-Dry-run preview:
+Preview before syncing. A preview takes the local lock and contacts the
+configured remotes to list refs. It skips fetch and push. Its sync count
+describes proposed work.
 ```bash
 forge-sync sync --config forge-sync.yaml --dry-run --json
 ```
@@ -122,7 +122,11 @@ forge-sync daemon --config forge-sync.yaml --interval 120
                     └────────────────────────┘
 ```
 
-- **Credential Hygiene**: Credentials are never written to disk or configuration files; they are resolved at runtime via environment variable names (`auth_env`).
+- Use a Git credential helper and trusted configuration. Keep secrets out
+  of URLs. The optional `auth_env` setting can put credentials into Git
+  process arguments. Keep logs and ref names private.
+- [Report security concerns privately](https://github.com/hummbl-io/forge-sync/security/advisories/new)
+  using synthetic remote names and sanitized diagnostics.
 - **Fail-Closed Locking**: If another agent or sync worker is currently updating refs, `forge-sync` waits up to timeout before exiting safely without corrupting the working tree.
 
 ---

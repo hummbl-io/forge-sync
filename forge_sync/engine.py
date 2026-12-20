@@ -70,9 +70,9 @@ class SyncEngine:
     def get_remote_refs(self, endpoint: RemoteEndpoint) -> Dict[str, str]:
         """Query refs on a remote repository via git ls-remote."""
         url = endpoint.resolved_url()
-        code, out, err = self._run_git(["ls-remote", url])
+        code, out, _ = self._run_git(["ls-remote", url])
         if code != 0:
-            raise RuntimeError(f"git ls-remote failed for {endpoint.name} ({url}): {err}")
+            raise RuntimeError("Could not list remote refs.")
 
         refs: Dict[str, str] = {}
         for line in out.splitlines():
@@ -131,19 +131,22 @@ class SyncEngine:
 
         with self.lock:
             try:
-                # 1. Fetch latest refs from primary into local repository
-                p_url = self.config.primary.resolved_url()
-                fetch_args = ["fetch", p_url, "+refs/heads/*:refs/remotes/primary/*"]
-                if self.config.sync_tags:
-                    fetch_args.append("+refs/tags/*:refs/tags/*")
-                if self.config.prune:
-                    fetch_args.append("--prune")
+                # A preview needs remote advertisements only. Fetch can
+                # update tracking refs, tags and FETCH_HEAD even without a push.
+                if not dry_run:
+                    # 1. Fetch latest refs from primary into local repository
+                    p_url = self.config.primary.resolved_url()
+                    fetch_args = ["fetch", p_url, "+refs/heads/*:refs/remotes/primary/*"]
+                    if self.config.sync_tags:
+                        fetch_args.append("+refs/tags/*:refs/tags/*")
+                    if self.config.prune:
+                        fetch_args.append("--prune")
 
-                code, _, err = self._run_git(fetch_args)
-                if code != 0:
-                    result.errors.append(f"Fetch from primary failed: {err}")
-                    result.duration_seconds = time.time() - start_time
-                    return result
+                    code, _, _ = self._run_git(fetch_args)
+                    if code != 0:
+                        result.errors.append("Fetch from primary failed.")
+                        result.duration_seconds = time.time() - start_time
+                        return result
 
                 # 2. Compare parity
                 parity = self.check_parity()
@@ -180,15 +183,15 @@ class SyncEngine:
                             tag = p.ref[len("refs/tags/") :]
                             push_args.append(f"refs/tags/{tag}:refs/tags/{tag}")
 
-                    code, _, err = self._run_git(push_args)
+                    code, _, _ = self._run_git(push_args)
                     if code != 0:
-                        result.errors.append(f"Push to mirror '{mirror.name}' failed: {err}")
+                        result.errors.append("Push to mirror failed.")
                     else:
                         result.refs_synced += len(drifted)
 
                 result.success = len(result.errors) == 0
-            except Exception as e:
-                result.errors.append(str(e))
+            except Exception:
+                result.errors.append("Could not complete synchronization.")
                 result.success = False
 
         result.duration_seconds = time.time() - start_time
