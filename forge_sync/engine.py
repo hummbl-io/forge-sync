@@ -70,9 +70,9 @@ class SyncEngine:
     def get_remote_refs(self, endpoint: RemoteEndpoint) -> Dict[str, str]:
         """Query refs on a remote repository via git ls-remote."""
         url = endpoint.resolved_url()
-        code, out, err = self._run_git(["ls-remote", url])
+        code, out, _ = self._run_git(["ls-remote", url])
         if code != 0:
-            raise RuntimeError(f"git ls-remote failed for {endpoint.name} ({url}): {err}")
+            raise RuntimeError("Could not list remote refs.")
 
         refs: Dict[str, str] = {}
         for line in out.splitlines():
@@ -87,13 +87,15 @@ class SyncEngine:
         return refs
 
     def check_parity(self) -> List[RefParity]:
-        """Compare all refs between primary and all configured mirrors."""
+        """Compare eligible refs between primary and all configured mirrors."""
         primary_refs = self.get_remote_refs(self.config.primary)
         mirror_refs_map = {m.name: self.get_remote_refs(m) for m in self.config.mirrors}
 
         parity_list: List[RefParity] = []
         for ref, p_sha in primary_refs.items():
-            # Check branch filter
+            if not (ref.startswith("refs/heads/") or
+                    (self.config.sync_tags and ref.startswith("refs/tags/"))):
+                continue
             if not self._ref_matches_filter(ref, self.config.primary.branch_filter):
                 continue
 
@@ -131,19 +133,24 @@ class SyncEngine:
 
         with self.lock:
             try:
-                # 1. Fetch latest refs from primary into local repository
-                p_url = self.config.primary.resolved_url()
-                fetch_args = ["fetch", p_url, "+refs/heads/*:refs/remotes/primary/*"]
-                if self.config.sync_tags:
-                    fetch_args.append("+refs/tags/*:refs/tags/*")
-                if self.config.prune:
-                    fetch_args.append("--prune")
+                # A preview needs remote advertisements only. Fetch can
+                # update tracking refs, tags and FETCH_HEAD even without a push.
+                if not dry_run:
+                    # 1. Fetch latest refs from primary into local repository
+                    p_url = self.config.primary.resolved_url()
+                    fetch_args = ["fetch", p_url, "+refs/heads/*:refs/remotes/primary/*"]
+                    if self.config.sync_tags:
+                        fetch_args.append("+refs/tags/*:refs/tags/*")
+                    else:
+                        fetch_args.append("--no-tags")
+                    if self.config.prune:
+                        fetch_args.append("--prune")
 
-                code, _, err = self._run_git(fetch_args)
-                if code != 0:
-                    result.errors.append(f"Fetch from primary failed: {err}")
-                    result.duration_seconds = time.time() - start_time
-                    return result
+                    code, _, _ = self._run_git(fetch_args)
+                    if code != 0:
+                        result.errors.append("Fetch from primary failed.")
+                        result.duration_seconds = time.time() - start_time
+                        return result
 
                 # 2. Compare parity
                 parity = self.check_parity()
@@ -157,14 +164,20 @@ class SyncEngine:
                     result.duration_seconds = time.time() - start_time
                     return result
 
+                plans = [
+                    (m, [p for p in drifted if p.mirror_shas[m.name] != p.primary_sha])
+                    for m in self.config.mirrors
+                ]
                 if dry_run:
                     result.success = True
-                    result.refs_synced = len(drifted)
+                    result.refs_synced = sum(len(refs) for _, refs in plans)
                     result.duration_seconds = time.time() - start_time
                     return result
 
                 # 3. Synchronize drifted refs to each mirror
-                for mirror in self.config.mirrors:
+                for mirror, pending in plans:
+                    if not pending:
+                        continue
                     m_url = mirror.resolved_url()
                     # Mirror push of branches and tags
                     push_args = ["push", m_url]
@@ -172,23 +185,23 @@ class SyncEngine:
                         push_args.append("--prune")
 
                     # Push the local tracking refs directly to mirror branches
-                    for p in drifted:
+                    for p in pending:
                         if p.ref.startswith("refs/heads/"):
                             branch = p.ref[len("refs/heads/") :]
                             push_args.append(f"refs/remotes/primary/{branch}:refs/heads/{branch}")
-                        elif p.ref.startswith("refs/tags/") and self.config.sync_tags:
+                        else:  # Eligible tags
                             tag = p.ref[len("refs/tags/") :]
                             push_args.append(f"refs/tags/{tag}:refs/tags/{tag}")
 
-                    code, _, err = self._run_git(push_args)
+                    code, _, _ = self._run_git(push_args)
                     if code != 0:
-                        result.errors.append(f"Push to mirror '{mirror.name}' failed: {err}")
+                        result.errors.append(f"Push to mirror '{mirror.name}' failed.")
                     else:
-                        result.refs_synced += len(drifted)
+                        result.refs_synced += len(pending)
 
                 result.success = len(result.errors) == 0
-            except Exception as e:
-                result.errors.append(str(e))
+            except Exception:
+                result.errors.append("Could not complete synchronization.")
                 result.success = False
 
         result.duration_seconds = time.time() - start_time
