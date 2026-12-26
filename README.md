@@ -3,7 +3,7 @@
 > Zero-dependency bidirectional git mirror and failover orchestrator across GitHub, Forgejo, GitLab, and Gitea.
 
 [![CI](https://github.com/hummbl-io/forge-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/hummbl-io/forge-sync/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
 `forge-sync` solves centralized git forge lock-in by providing automated, drift-verified, atomic git mirroring between primary repositories and secondary/sovereign forges.
@@ -135,4 +135,4 @@ forge-sync daemon --config forge-sync.yaml --interval 120
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Dual-licensed under MIT OR Apache-2.0. See [LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
